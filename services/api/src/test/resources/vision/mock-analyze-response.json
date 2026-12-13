@@ -1,0 +1,62 @@
+{
+  "requestId": "contract-1",
+  "status": "OK",
+  "provider": "mock",
+  "modelVersion": "mock-v1",
+  "mock": true,
+  "failureReason": null,
+  "candidates": [
+    {
+      "candidateProductId": 2,
+      "similarity": 0.9643,
+      "confidence": 0.9773,
+      "suggestedDecision": "SAME_SKU",
+      "suggestedCategory": "音频",
+      "attributeComparisons": [
+        {
+          "name": "capacity",
+          "sourceValue": "500mAh",
+          "candidateValue": "500mAh",
+          "match": true
+        },
+        {
+          "name": "color",
+          "sourceValue": "黑色",
+          "candidateValue": "黑色",
+          "match": true
+        }
+      ],
+      "reasons": [
+        "mock provider：确定性启发式打分，非真实 VLM 识别结果",
+        "SKU 一致=True，名称完全一致=True"
+      ],
+      "mock": true
+    },
+    {
+      "candidateProductId": 3,
+      "similarity": 0.6019,
+      "confidence": 0.6204,
+      "suggestedDecision": "UNCERTAIN",
+      "suggestedCategory": "音频",
+      "attributeComparisons": [
+        {
+          "name": "capacity",
+          "sourceValue": "500mAh",
+          "candidateValue": null,
+          "match": false
+        },
+        {
+          "name": "color",
+          "sourceValue": "黑色",
+          "candidateValue": "白色",
+          "match": false
+        }
+      ],
+      "reasons": [
+        "mock provider：确定性启发式打分，非真实 VLM 识别结果",
+        "SKU 一致=False，名称完全一致=False"
+      ],
+      "mock": true
+    }
+  ]
+}

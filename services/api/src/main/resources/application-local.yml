@@ -1,0 +1,33 @@
+# 本地「模拟启动」profile：不依赖 Docker / MySQL / MinIO。
+# 仅用于开发演示与联调，生产/联调环境请使用 MySQL + Flyway（默认配置）。
+# 数据文件落在 target/local-db（mvn clean 后重置），演示数据由 AppDataSeeder 自动写入。
+spring:
+  datasource:
+    url: jdbc:h2:file:./target/local-dedupe;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      # 仅 local 模拟 profile 允许自动建表；生产由 Flyway 管理（ddl-auto=none）
+      ddl-auto: update
+  flyway:
+    enabled: false
+
+app:
+  storage:
+    provider: local
+    local-dir: ./.data/product-images
+    public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8080}
+  vision:
+    base-url: ${VISION_BASE_URL:http://127.0.0.1:8000}
+  batch:
+    scheduler-enabled: true
+  seed:
+    enabled: true
+    demo-data: true
+
+logging:
+  level:
+    com.acme.dedupe: INFO
+    org.hibernate.orm.deprecation: ERROR

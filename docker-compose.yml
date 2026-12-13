@@ -1,0 +1,164 @@
+# 本地开发一键启动：MySQL + MinIO + Milvus(standalone) + Python 识别服务 + Java 中台 + 前端
+# 用法：cp .env.example .env && docker compose up -d --build
+version: "3.9"
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: dedupe-mysql
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-dedupe}
+      MYSQL_USER: ${MYSQL_USER:-dedupe}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-dedupe_dev_pwd}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_pwd}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root_dev_pwd}"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio:RELEASE.2024-09-13T20-26-02Z
+    container_name: dedupe-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio_dev}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio_dev_pwd}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  # Milvus standalone 依赖 etcd（元数据）与 MinIO（对象存储）。
+  # 第一轮不依赖 Milvus，默认不启动；需要时执行：
+  #   docker compose --profile milvus up -d
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    container_name: dedupe-etcd
+    profiles: ["milvus"]
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: "1000"
+      ETCD_QUOTA_BACKEND_BYTES: "4294967296"
+      ETCD_SNAPSHOT_COUNT: "50000"
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    volumes:
+      - etcd-data:/etcd
+
+  milvus:
+    image: milvusdb/milvus:v2.4.15
+    container_name: dedupe-milvus
+    profiles: ["milvus"]
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minio_dev}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minio_dev_pwd}
+      MINIO_USE_SSL: "false"
+    volumes:
+      - milvus-data:/var/lib/milvus
+    ports:
+      - "19530:19530"
+      - "9091:9091"
+    depends_on:
+      - etcd
+      - minio
+
+  vision:
+    build:
+      context: ./services/vision
+    container_name: dedupe-vision
+    environment:
+      VISION_PROVIDER: ${VISION_PROVIDER:-mock}
+      VISION_MODEL_VERSION: ${VISION_MODEL_VERSION:-mock-v1}
+      VISION_FORCE_FAILURE: ${VISION_FORCE_FAILURE:-false}
+      MILVUS_ENABLED: ${MILVUS_ENABLED:-false}
+      MILVUS_URI: ${MILVUS_URI:-http://milvus:19530}
+      MILVUS_COLLECTION: ${MILVUS_COLLECTION:-product_image_embeddings}
+      # 图片向量（Chinese-CLIP）；开启后主图向量写入 Milvus，作为候选召回补充
+      EMBEDDING_ENABLED: ${EMBEDDING_ENABLED:-false}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-OFA-Sys/chinese-clip-vit-base-patch16}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-512}
+      # 仅 Milvus Lite：本地文件路径（不能塞进 MILVUS_URI，pymilvus 会强制按 http(s) 解析）
+      VISION_MILVUS_URI: ${VISION_MILVUS_URI:-}
+      # GLM-4V-Flash（VISION_PROVIDER=glm）；key 仅通过环境变量注入
+      GLM_API_KEY: ${GLM_API_KEY:-}
+      GLM_BASE_URL: ${GLM_BASE_URL:-https://open.bigmodel.cn/api/paas/v4}
+      GLM_MODEL: ${GLM_MODEL:-glm-4v-flash}
+      GLM_TIMEOUT_SECONDS: ${GLM_TIMEOUT_SECONDS:-30}
+      # 真实模式：BGE-M3 文本 embedding + OpenAI 兼容 VLM（未配置时安全降级为人工审核）
+      BGE_M3_BASE_URL: ${BGE_M3_BASE_URL:-}
+      BGE_M3_MODEL: ${BGE_M3_MODEL:-bge-m3}
+      BGE_M3_DIM: ${BGE_M3_DIM:-1024}
+      VLM_API_BASE: ${VLM_API_BASE:-}
+      VLM_API_KEY: ${VLM_API_KEY:-}
+      VLM_MODEL: ${VLM_MODEL:-}
+      VISION_REQUEST_TIMEOUT_SECONDS: ${VISION_REQUEST_TIMEOUT_SECONDS:-15}
+    ports:
+      - "8000:8000"
+
+  api:
+    build:
+      context: ./services/api
+    container_name: dedupe-api
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-dedupe}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&allowPublicKeyRetrieval=true&useSSL=false
+      DB_USERNAME: ${MYSQL_USER:-dedupe}
+      DB_PASSWORD: ${MYSQL_PASSWORD:-dedupe_dev_pwd}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-dev-only-change-me-please-32bytes-min-secret}
+      APP_STORAGE_PROVIDER: minio
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minio_dev}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minio_dev_pwd}
+      MINIO_BUCKET: ${MINIO_BUCKET:-product-images}
+      VISION_BASE_URL: http://vision:8000
+      APP_MERGE_CONFIDENCE_THRESHOLD: ${APP_MERGE_CONFIDENCE_THRESHOLD:-0.92}
+      APP_BATCH_CRON: ${APP_BATCH_CRON:-0 0 3 1 * ?}
+      APP_SEED_ENABLED: ${APP_SEED_ENABLED:-true}
+      APP_SEED_ADMIN_PASSWORD: ${APP_SEED_ADMIN_PASSWORD:-admin123}
+      APP_SEED_OPERATOR_PASSWORD: ${APP_SEED_OPERATOR_PASSWORD:-operator123}
+      APP_SEED_REVIEWER_PASSWORD: ${APP_SEED_REVIEWER_PASSWORD:-reviewer123}
+      APP_SEED_DEMO_DATA: ${APP_SEED_DEMO_DATA:-true}
+      APP_CORS_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:8081
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      minio:
+        condition: service_started
+      vision:
+        condition: service_started
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        VITE_API_BASE: ""
+    container_name: dedupe-web
+    ports:
+      - "5173:80"
+    depends_on:
+      - api
+
+volumes:
+  mysql-data:
+  minio-data:
+  etcd-data:
+  milvus-data:

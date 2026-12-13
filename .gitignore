@@ -1,0 +1,33 @@
+# Java
+services/api/target/
+*.class
+*.jar
+!/.mvn/wrapper/maven-wrapper.jar
+
+# Node
+apps/web/node_modules/
+apps/web/dist/
+apps/web/vite.config.ts.timestamp-*
+npm-debug.log*
+
+# Python
+services/vision/.venv/
+services/vision/__pycache__/
+services/vision/**/__pycache__/
+services/vision/.pytest_cache/
+*.pyc
+
+# Local runtime data
+/.data/
+services/api/.data/
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Secrets
+.env
+!.env.example

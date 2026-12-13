@@ -1,0 +1,6 @@
+# 视觉 embedding 额外依赖（仅演示需要，按需安装）
+# torch 请使用 CPU 轮子安装，避免下载 CUDA 版本：
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+transformers>=4.40
+pillow>=10.0
+pymilvus>=2.4
