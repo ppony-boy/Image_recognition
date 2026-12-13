@@ -26,8 +26,8 @@
 ## 2. 部署架构（线上）
 
 ```
-浏览器 ──HTTP:80──▶ nginx ──静态──▶ /opt/dedupe/web（Vue 构建产物）
-                     └──/api/──▶ 127.0.0.1:8080  dedupe-api（systemd，Spring Boot）
+浏览器 ──HTTPS:443──▶ nginx ──静态──▶ /opt/dedupe/web（Vue 构建产物）
+   （80 自动 301）    └──/api/──▶ 127.0.0.1:8080  dedupe-api（systemd，Spring Boot）
                                         ├─JDBC──▶ 127.0.0.1:3306  dedupe-mysql（Docker，restart=always）
                                         └─HTTP──▶ 127.0.0.1:8000  dedupe-vision（systemd，FastAPI）
                                                         ├─GLM-4V-Flash（智谱开放平台）
@@ -36,7 +36,7 @@
 
 | 组件 | 形态 / 进程 | 端口 | 自启 | 配置 | 数据 |
 | --- | --- | --- | --- | --- | --- |
-| 前端静态站 | nginx | 80 | `systemctl enable nginx` | `/etc/nginx/sites-enabled/dedupe` | `/opt/dedupe/web` |
+| 前端静态站 | nginx（TLS 终止） | 443 / 80→301 | `systemctl enable nginx` | `/etc/nginx/sites-enabled/dedupe`、`/etc/letsencrypt/live/xiaowus.dpdns.org` | `/opt/dedupe/web` |
 | Java 中台 | systemd `dedupe-api` | 8080（仅本机反代） | enabled | `/opt/dedupe/api/api.env` | MySQL / `/opt/dedupe/data/images` |
 | 识别服务 | systemd `dedupe-vision` | 8000（仅 127.0.0.1） | enabled | `/opt/dedupe/vision/vision.env` | Milvus Lite `/opt/dedupe/data/milvus.db` |
 | MySQL 8 | Docker `dedupe-mysql` | 127.0.0.1:3306 | `restart=always` | 容器环境变量 | `/opt/dedupe/mysql` |
@@ -289,6 +289,7 @@ TRANSFORMERS_OFFLINE=1
 | `APP_BATCH_CRON` | 月度任务 cron | `0 0 3 1 * ?` |
 | `APP_STORAGE_PROVIDER` | `local` / `minio` | `local` |
 | `APP_PUBLIC_BASE_URL` | 图片对外地址前缀（`/api/files/**`） | 空 |
+| `APP_CORS_ALLOWED_ORIGINS` | 允许的浏览器来源（逗号分隔，含登录 POST 的 Origin 校验） | 本地开发地址 |
 | `VISION_BASE_URL` / `VISION_TIMEOUT_MS` | 识别服务地址与调用超时 | `http://localhost:8000` / `120000` |
 | `VISION_PROVIDER` | `glm` / `mock` / `real` | `mock` |
 | `GLM_API_KEY` / `GLM_MODEL` | 智谱 GLM-4V-Flash 配置 | 空 / `glm-4v-flash` |
@@ -304,7 +305,10 @@ systemctl status dedupe-api dedupe-vision nginx
 journalctl -u dedupe-api -f
 journalctl -u dedupe-vision -f
 docker ps --filter name=dedupe-mysql
+nginx -t && systemctl reload nginx
 curl -s http://127.0.0.1:8000/health      # provider / embedding / milvus 状态
+certbot certificates                      # 证书有效期
+certbot renew --dry-run                   # 验证自动续期链路（不实际签发）
 ```
 
 `/health` 正常返回示例：
@@ -340,10 +344,13 @@ cd apps/web && npm run build         # 含 vue-tsc 类型检查
 - `POST /api/v1/embed` 返回 512 维归一化向量；
 - `POST /api/v1/vectors/sync` 写入 100 / 112 张主图向量；
 - `POST /api/v1/vectors/search` 命中自身 1.00、同型号 0.96；
-- 完整批次 `SUCCEEDED`：扫描 103、候选 12、自动合并 9、人工 3、失败 0。
+- 完整批次 `SUCCEEDED`：扫描 103、候选 12、自动合并 9、人工 3、失败 0；
+- HTTPS：证书校验通过（`ssl_verify_result=0`），`http://` 域名 301 跳 `https://`，`/api/files/**` 与 `/health` 均 200；
+- CORS：带 `Origin: https://xiaowus.dpdns.org` 的登录 POST 与 OPTIONS 预检均 200（白名单未命中时会被 Spring 直接 403 `Invalid CORS request`）。
 
 ## 12. 已知限制
 
+- **域名与证书**：当前使用 `dpdns.org` 免费子域 + Let's Encrypt，仅对外开放 80/443；换自定义域名需同时改 nginx `server_name`、证书、`APP_PUBLIC_BASE_URL` 与 `APP_CORS_ALLOWED_ORIGINS`。
 - **识别耗时**：GLM-4V-Flash 单候选约 7~20 s，月度任务按候选数线性增加；生产需并发化或异步队列。
 - **向量同步**：演示环境在「还原数据 / 添加模拟数据」后全量重建索引（112 张约 2 分钟）；生产应由商品事件增量同步。
 - **模型精度**：不宣称任何准确率；阈值 0.92 为演示默认值，需用标注数据重新评估。
