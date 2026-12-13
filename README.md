@@ -253,6 +253,8 @@ APP_STORAGE_LOCAL_DIR=/opt/dedupe/data/images
 APP_PUBLIC_BASE_URL=https://xiaowus.dpdns.org
 VISION_BASE_URL=http://127.0.0.1:8000
 VISION_TIMEOUT_MS=120000
+# 浏览器带 Origin 头的请求（含登录 POST）必须命中白名单，否则返回 403 Invalid CORS request
+APP_CORS_ALLOWED_ORIGINS=https://xiaowus.dpdns.org,http://xiaowus.dpdns.org,http://123.57.242.49
 ```
 
 `/opt/dedupe/vision/vision.env`：
