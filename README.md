@@ -12,7 +12,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 地址 | http://xiaowus.dpdns.org/ （公网 HTTP，80 端口；备用 http://123.57.242.49/） |
+| 地址 | https://xiaowus.dpdns.org/ （Let's Encrypt 证书，HTTP 自动 301 跳转；备用 http://123.57.242.49/） |
 | 账号 | `admin / admin123`（管理员）、`operator / operator123`（运营）、`reviewer / reviewer123`（审核） |
 | 数据 | 仅演示数据（约 100 条基础目录 + 手动生成的重复条目），请勿录入真实商品/库存 |
 
@@ -126,17 +126,48 @@ RestartSec=5
 WantedBy=multi-user.target
 ```
 
-### 7.2 nginx
+### 7.2 nginx（HTTP + HTTPS）
 
 `/etc/nginx/sites-enabled/dedupe`：
 
 ```nginx
 server {
-    listen 80 default_server;
-    server_name _;
+    listen 443 ssl http2;
+    server_name xiaowus.dpdns.org;
     root /opt/dedupe/web;
     index index.html;
     client_max_body_size 20m;
+
+    ssl_certificate     /etc/letsencrypt/live/xiaowus.dpdns.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/xiaowus.dpdns.org/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+
+server {
+    listen 80 default_server;
+    server_name xiaowus.dpdns.org 123.57.242.49 _;
+    root /opt/dedupe/web;
+    index index.html;
+    client_max_body_size 20m;
+
+    location /.well-known/acme-challenge/ { root /opt/dedupe/web; }
+
+    # 域名访问统一跳 HTTPS；直接用 IP 访问仍走 HTTP
+    if ($host = xiaowus.dpdns.org) {
+        return 301 https://$host$request_uri;
+    }
 
     location /api/ {
         proxy_pass http://127.0.0.1:8080;
@@ -151,7 +182,22 @@ server {
 }
 ```
 
-### 7.3 MySQL 容器
+### 7.3 HTTPS 证书（Let's Encrypt）
+
+```bash
+mkdir -p /opt/dedupe/web/.well-known/acme-challenge
+certbot certonly --webroot -w /opt/dedupe/web -d xiaowus.dpdns.org \
+  --non-interactive --agree-tos -m <你的邮箱> --keep-until-expiring
+
+# 续期后自动 reload nginx
+mkdir -p /etc/letsencrypt/renewal-hooks/deploy
+printf '#!/bin/sh\nsystemctl reload nginx\n' > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+```
+
+证书由 `certbot.timer` 自动续期（到期前 30 天重试），无需手动干预；`http://` 访问域名会 301 跳到 `https://`。
+
+### 7.4 MySQL 容器
 
 ```bash
 docker run -d --name dedupe-mysql --restart always \
@@ -165,7 +211,7 @@ docker run -d --name dedupe-mysql --restart always \
 
 表结构由 Flyway 在 Java 启动时执行 `services/api/src/main/resources/db/migration`，应用本身 `ddl-auto=none`。
 
-### 7.4 发布更新
+### 7.5 发布更新
 
 ```bash
 # 前端：构建后同步静态文件
@@ -177,12 +223,12 @@ cd services/api && mvn -DskipTests package
 scp target/dedupe-api-0.1.0.jar root@<SERVER_IP>:/opt/dedupe/api/
 ssh root@<SERVER_IP> 'systemctl restart dedupe-api && systemctl status dedupe-api --no-pager'
 
-# 识别服务：同步代码后重启（依赖安装见 7.5）
+# 识别服务：同步代码后重启（依赖安装见 7.6）
 rsync -az services/vision/app/ root@<SERVER_IP>:/opt/dedupe/vision/app/
 ssh root@<SERVER_IP> 'systemctl restart dedupe-vision'
 ```
 
-### 7.5 识别服务依赖与模型
+### 7.6 识别服务依赖与模型
 
 ```bash
 cd /opt/dedupe/vision
@@ -204,7 +250,7 @@ DB_USERNAME=root
 DB_PASSWORD=<DB_PASSWORD>
 APP_STORAGE_PROVIDER=local
 APP_STORAGE_LOCAL_DIR=/opt/dedupe/data/images
-APP_PUBLIC_BASE_URL=http://<SERVER_IP>
+APP_PUBLIC_BASE_URL=https://xiaowus.dpdns.org
 VISION_BASE_URL=http://127.0.0.1:8000
 VISION_TIMEOUT_MS=120000
 ```
